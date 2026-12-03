@@ -1,4 +1,4 @@
-// NurvoSync Shoe Pod driver for the Flutter app (flutter_blue_plus 2.x).
+// NurvoSync Shoe Pod driver for the Flutter app (flutter_blue_plus 1.x).
 //
 // Owns everything Bluetooth for one pod. Screens and the HealthStore never touch UUIDs or bytes.
 // Order on every connection (spec section 7):
@@ -27,10 +27,6 @@ class ShoePodDriver {
     this.allowDevelopmentPods = false,
     this.syncEvery = const Duration(minutes: 5),
   });
-
-  /// Pick the license that applies to NurvoSync: flutter_blue_plus 2.x requires a paid
-  /// commercial license for for-profit companies (License.nonprofit is for personal/education use).
-  static const bleLicense = License.commercial;
 
   final BluetoothDevice device;
   final PodKeyLookup keyLookup;
@@ -73,10 +69,10 @@ class ShoePodDriver {
   /// [autoConnect] = true for background reconnection of an already-paired pod.
   Future<int> connect({bool autoConnect = false}) async {
     if (autoConnect) {
-      await device.connect(license: bleLicense, autoConnect: true, mtu: null);
+      await device.connect(autoConnect: true, mtu: null);
       await device.connectionState.firstWhere((s) => s == BluetoothConnectionState.connected);
     } else {
-      await device.connect(license: bleLicense, timeout: const Duration(seconds: 15));
+      await device.connect(timeout: const Duration(seconds: 15));
     }
     _historyNotifyOn = false;
     _imuSub = null;
