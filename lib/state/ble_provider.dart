@@ -3,10 +3,10 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../devices/insole_pair/insole_pair_driver.dart';
 import '../models/foot_line_data.dart';
 import '../models/foot_point_layout.dart';
 import '../models/fog_event.dart';
@@ -25,11 +25,6 @@ import '../services/geofence_tracker.dart';
 import '../services/insole_frame_parser.dart';
 import '../services/session_file_store.dart';
 
-/// Same service/characteristic UUIDs used by the Vue app's
-/// `pages/bluetooth/bluetooth.vue`.
-final _serviceUuid = Guid('0000ee00-0000-1000-8000-00805f9b34fb');
-final _characteristicUuid = Guid('0000ee02-0000-1000-8000-00805f9b34fb');
-
 /// Owns the BLE connection(s) to the insole(s), decodes live pressure data,
 /// and accumulates a test session's replay data / GPS path -- mirroring
 /// `pages/bluetooth/bluetooth.vue` + `chart/gather/gather.vue` combined.
@@ -40,10 +35,14 @@ final _characteristicUuid = Guid('0000ee02-0000-1000-8000-00805f9b34fb');
 /// only a bounded recent window is kept resident for the live UI. See
 /// `SessionFileStore` and `RecordSummary` for the other half of this.
 class BleProvider extends ChangeNotifier {
-  final List<InsoleDevice> discovered = [];
-  final List<InsoleDevice> connectedDevices = [];
+  late final InsolePairDriver _driver = InsolePairDriver(
+    onFrame: _onFrame,
+    onChange: notifyListeners,
+  );
 
-  bool isScanning = false;
+  List<InsoleDevice> get discovered => _driver.discovered;
+  List<InsoleDevice> get connectedDevices => _driver.connectedDevices;
+  bool get isScanning => _driver.isScanning;
 
   /// True from the moment both insoles are connected until they're
   /// disconnected. Pressure/line/GPS data is captured continuously the
@@ -54,7 +53,7 @@ class BleProvider extends ChangeNotifier {
 
   /// Set whenever scanning/connecting fails, so the UI can surface it
   /// instead of failing silently. Cleared at the start of the next attempt.
-  String? lastError;
+  String? get lastError => _driver.lastError;
 
   /// Live 21x17 pressure grid, updated as data streams in.
   List<List<int>> grid = emptyGrid();
@@ -172,161 +171,31 @@ class BleProvider extends ChangeNotifier {
     _cueIntervalMs = (60000 / patientCadenceSpm).round();
   }
 
-  final _parser = InsoleFrameParser();
-  StreamSubscription<List<ScanResult>>? _scanSub;
-  final Map<String, StreamSubscription<List<int>>> _valueSubs = {};
   Timer? _testTimer;
   StreamSubscription<Position>? _positionSub;
 
-  Future<bool> ensurePermissions() async {
-    final statuses = await [
-      Permission.bluetoothScan,
-      Permission.bluetoothConnect,
-      Permission.locationWhenInUse,
-    ].request();
+  Future<bool> ensurePermissions() => _driver.ensurePermissions();
 
-    final denied = statuses.entries.where((e) => !(e.value.isGranted || e.value.isLimited));
-    if (denied.isNotEmpty) {
-      lastError = 'Permission denied: ${denied.map((e) => e.key.toString()).join(', ')}. '
-          'Enable these for the app in your phone\'s Settings.';
-      return false;
-    }
-    return true;
-  }
+  Future<void> startScan() => _driver.startScan();
 
-  Future<void> startScan() async {
-    if (isScanning) return;
-    lastError = null;
-
-    try {
-      if (!await FlutterBluePlus.isSupported) {
-        lastError = 'This device does not support Bluetooth Low Energy.';
-        notifyListeners();
-        return;
-      }
-
-      final adapterState = await FlutterBluePlus.adapterState.first;
-      if (adapterState != BluetoothAdapterState.on) {
-        lastError = 'Bluetooth is off. Turn it on and try again.';
-        notifyListeners();
-        return;
-      }
-
-      final granted = await ensurePermissions();
-      if (!granted) {
-        notifyListeners();
-        return;
-      }
-
-      discovered.clear();
-      isScanning = true;
-      notifyListeners();
-
-      await FlutterBluePlus.startScan(timeout: const Duration(seconds: 15));
-
-      _scanSub?.cancel();
-      _scanSub = FlutterBluePlus.scanResults.listen((results) {
-        for (final r in results) {
-          final name = r.device.platformName.isNotEmpty
-              ? r.device.platformName
-              : r.advertisementData.advName;
-
-          if (name.isEmpty || !name.startsWith('B2U')) continue;
-          if (discovered.any((d) => d.name == name)) continue;
-
-          discovered.add(InsoleDevice(device: r.device, name: name));
-        }
-        notifyListeners();
-      }, onError: (Object e) {
-        lastError = 'Scan error: $e';
-        isScanning = false;
-        notifyListeners();
-      });
-
-      FlutterBluePlus.isScanning.where((s) => s == false).first.then((_) {
-        isScanning = false;
-        notifyListeners();
-      });
-    } catch (e) {
-      lastError = 'Failed to start scan: $e';
-      isScanning = false;
-      notifyListeners();
-    }
-  }
-
-  Future<void> stopScan() async {
-    await FlutterBluePlus.stopScan();
-    isScanning = false;
-    notifyListeners();
-  }
+  Future<void> stopScan() => _driver.stopScan();
 
   Future<bool> connect(InsoleDevice insole) async {
-    insole.connecting = true;
-    notifyListeners();
-
-    try {
-      await insole.device.connect(timeout: const Duration(seconds: 12));
-
-      final services = await insole.device.discoverServices();
-      final service = services.firstWhere(
-        (s) => s.uuid == _serviceUuid,
-        orElse: () => services.first,
-      );
-      final characteristic = service.characteristics.firstWhere(
-        (c) => c.uuid == _characteristicUuid,
-        orElse: () => service.characteristics.first,
-      );
-
-      await characteristic.setNotifyValue(true);
-
-      _valueSubs[insole.id]?.cancel();
-      _valueSubs[insole.id] = characteristic.onValueReceived.listen((bytes) {
-        _onData(bytes);
-      });
-
-      insole.connected = true;
-      insole.connecting = false;
-      if (!connectedDevices.any((d) => d.id == insole.id)) {
-        connectedDevices.add(insole);
-      }
-
-      if (connectedDevices.length >= 2 && !isCapturing) {
-        await _beginCapture();
-      }
-
-      notifyListeners();
-      return true;
-    } catch (e) {
-      lastError = 'Failed to connect to ${insole.name}: $e';
-      insole.connecting = false;
-      insole.connected = false;
-      notifyListeners();
-      return false;
+    final ok = await _driver.connect(insole);
+    if (ok && connectedDevices.length >= 2 && !isCapturing) {
+      await _beginCapture();
     }
+    return ok;
   }
 
   Future<void> disconnect(InsoleDevice insole) async {
-    await _valueSubs.remove(insole.id)?.cancel();
-    try {
-      await insole.device.disconnect();
-    } catch (_) {
-      // already disconnected
-    }
-    insole.connected = false;
-    connectedDevices.removeWhere((d) => d.id == insole.id);
-
+    await _driver.disconnect(insole);
     if (connectedDevices.length < 2) {
       await _stopCapture();
     }
-
-    notifyListeners();
   }
 
-  Future<void> disconnectAll() async {
-    for (final d in [...connectedDevices]) {
-      await disconnect(d);
-    }
-  }
+  Future<void> disconnectAll() => _driver.disconnectAll();
 
   // TEMPORARY, for measuring the real accepted-frame rate on actual
   // hardware before BuildAI -- prints "accepted frames/sec" to the debug
@@ -335,10 +204,7 @@ class BleProvider extends ChangeNotifier {
   int _debugFrameCount = 0;
   DateTime? _debugRateWindowStart;
 
-  void _onData(List<int> bytes) {
-    final frame = _parser.feed(bytes);
-    if (frame == null) return;
-
+  void _onFrame(ParsedFrame frame) {
     _debugFrameCount++;
     final windowStart = _debugRateWindowStart ??= DateTime.now();
     final elapsed = DateTime.now().difference(windowStart);
@@ -498,7 +364,7 @@ class BleProvider extends ChangeNotifier {
     rightLine = FootLineData();
     path.clear();
     totalDistanceKm = 0;
-    _parser.reset();
+    _driver.resetParser();
     _fogDetector.reset();
     fogEvents = [];
     freezeIndexHistory.clear();
@@ -680,10 +546,7 @@ class BleProvider extends ChangeNotifier {
 
   @override
   void dispose() {
-    _scanSub?.cancel();
-    for (final s in _valueSubs.values) {
-      s.cancel();
-    }
+    _driver.dispose();
     _testTimer?.cancel();
     _liveEnsembleTimer?.cancel();
     _positionSub?.cancel();
