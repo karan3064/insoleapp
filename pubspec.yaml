@@ -41,6 +41,9 @@ dependencies:
   # Bluetooth Low Energy (insole hardware connection)
   flutter_blue_plus: ^1.35.3
 
+  # HMAC-SHA256 for the Shoe Pod's ownership check
+  crypto: ^3.0.6
+
   # Firebase (auth + cloud sync, shared with the existing SoleSync project)
   firebase_core: ^3.8.0
   firebase_auth: ^5.3.3
