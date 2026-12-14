@@ -10,6 +10,7 @@ import 'screens/splash_screen.dart';
 import 'state/auth_provider.dart';
 import 'state/ble_provider.dart';
 import 'state/insole_provider.dart';
+import 'state/shoe_pod_provider.dart';
 import 'theme/app_theme.dart';
 
 Future<void> main() async {
@@ -36,6 +37,7 @@ class NurvoSyncApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => AuthProvider()),
         ChangeNotifierProvider(create: (_) => InsoleProvider()),
         ChangeNotifierProvider(create: (_) => BleProvider()),
+        ChangeNotifierProvider(create: (_) => ShoePodProvider()),
       ],
       child: MaterialApp(
         title: 'NurvoSync',
