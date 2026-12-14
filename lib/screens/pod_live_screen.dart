@@ -7,6 +7,8 @@ import 'package:provider/provider.dart';
 import '../state/shoe_pod_provider.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_palette.dart';
+import '../widgets/activity_rings.dart';
+import '../widgets/metric_card.dart';
 
 /// Live motion view for the Shoe Pod (spec: "Live motion (developer)" --
 /// acceleration/rotation, samples per second), parallel to the insole's
@@ -73,113 +75,228 @@ class _PodLiveScreenState extends State<PodLiveScreen> {
       for (final s in samples) math.sqrt(s.ax * s.ax + s.ay * s.ay + s.az * s.az),
     ];
     final latest = samples.isNotEmpty ? samples.last : null;
+    final isLive = samples.isNotEmpty;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Live motion')),
-      body: pod.isConnected
-          ? ListView(
-              padding: const EdgeInsets.all(20),
+      backgroundColor: p.bg,
+      appBar: AppBar(
+        title: const Text('Live motion'),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: Center(child: _LiveBadge(isLive: isLive)),
+          ),
+        ],
+      ),
+      body: !pod.isConnected
+          ? Center(child: Text('Pod not connected', style: TextStyle(color: p.textSecondary)))
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
               children: [
-                Row(
+                Center(
+                  child: ActivityRings(
+                    size: 220,
+                    rings: [
+                      RingSpec(
+                        percent: cadence != null ? (cadence / 140 * 100).clamp(0, 100) : 0,
+                        color: AppColors.primary,
+                        trackColor: p.surface2,
+                      ),
+                      RingSpec(
+                        percent: (pod.batteryPercent ?? 0).toDouble(),
+                        color: const Color(0xFF3B82F6),
+                        trackColor: p.surface2,
+                      ),
+                    ],
+                    center: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('${pod.status?.stepsSincePowerOn ?? 0}',
+                            style: const TextStyle(fontSize: 36, fontWeight: FontWeight.w800)),
+                        Text('steps since power-on',
+                            style: TextStyle(color: p.textSecondary, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 24),
+                GridView.count(
+                  crossAxisCount: 2,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                  childAspectRatio: 1.7,
                   children: [
-                    Expanded(child: _MetricCard(label: 'Steps (since power-on)',
-                        value: '${pod.status?.stepsSincePowerOn ?? "—"}')),
-                    const SizedBox(width: 12),
-                    Expanded(child: _MetricCard(label: 'Cadence (est.)',
-                        value: cadence != null ? '${cadence.round()} spm' : '—')),
+                    MetricCard(
+                      title: 'Cadence',
+                      value: cadence != null ? cadence.round().toString() : '—',
+                      subtitle: 'steps / min',
+                      gradient: AppColors.gradActivity,
+                    ),
+                    MetricCard(
+                      title: 'Battery',
+                      value: pod.batteryPercent != null ? '${pod.batteryPercent}%' : '—',
+                      subtitle: pod.status?.charging == true ? 'Charging' : 'On battery',
+                      gradient: AppColors.gradBody,
+                    ),
+                    MetricCard(
+                      title: 'Sample rate',
+                      value: samples.length >= 2 ? '~52' : '—',
+                      subtitle: 'Hz',
+                      gradient: AppColors.gradMechanics,
+                    ),
+                    MetricCard(
+                      title: 'Saved on pod',
+                      value: '${pod.status?.savedRecords ?? 0}',
+                      subtitle: 'step records',
+                      gradient: AppColors.gradMechanics,
+                    ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 28),
                 Row(
                   children: [
-                    Expanded(child: _MetricCard(label: 'Samples/s',
-                        value: samples.length >= 2 ? '~${_sampleRate(samples.length)}' : '—')),
-                    const SizedBox(width: 12),
-                    Expanded(child: _MetricCard(label: 'Battery',
-                        value: pod.batteryPercent != null ? '${pod.batteryPercent}%' : '—')),
+                    Icon(Icons.show_chart, size: 18, color: p.textSecondary),
+                    const SizedBox(width: 6),
+                    Text('Acceleration magnitude',
+                        style: TextStyle(color: p.textSecondary, fontSize: 13, fontWeight: FontWeight.w600)),
+                    const Spacer(),
+                    Text('g', style: TextStyle(color: p.textTertiary, fontSize: 12)),
                   ],
                 ),
-                const SizedBox(height: 20),
-                Text('Acceleration magnitude (g)',
-                    style: TextStyle(color: p.textSecondary, fontSize: 13, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                _MagnitudeChart(values: accelMag),
-                const SizedBox(height: 20),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.fromLTRB(4, 16, 16, 4),
+                  decoration: p.card(radius: 20),
+                  child: _MagnitudeChart(values: accelMag),
+                ),
                 if (latest != null) ...[
-                  Text('Latest sample', style: TextStyle(color: p.textSecondary, fontSize: 13, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 24),
+                  Text('Live axes', style: TextStyle(color: p.textSecondary, fontSize: 13, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 10),
                   Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: p.card(radius: 16),
+                    padding: const EdgeInsets.all(20),
+                    decoration: p.card(radius: 20),
                     child: Column(
                       children: [
-                        _Row('Accel (g)', 'x ${latest.ax.toStringAsFixed(2)}  '
-                            'y ${latest.ay.toStringAsFixed(2)}  z ${latest.az.toStringAsFixed(2)}'),
-                        _Row('Gyro (°/s)', 'x ${latest.gx.toStringAsFixed(1)}  '
-                            'y ${latest.gy.toStringAsFixed(1)}  z ${latest.gz.toStringAsFixed(1)}'),
+                        _AxisBar(label: 'Accel X', value: latest.ax, max: 2, color: const Color(0xFFF87171), unit: 'g'),
+                        const SizedBox(height: 14),
+                        _AxisBar(label: 'Accel Y', value: latest.ay, max: 2, color: const Color(0xFF34D399), unit: 'g'),
+                        const SizedBox(height: 14),
+                        _AxisBar(label: 'Accel Z', value: latest.az, max: 2, color: const Color(0xFF60A5FA), unit: 'g'),
+                        const Divider(height: 32),
+                        _AxisBar(label: 'Gyro X', value: latest.gx, max: 250, color: const Color(0xFFF87171), unit: '°/s'),
+                        const SizedBox(height: 14),
+                        _AxisBar(label: 'Gyro Y', value: latest.gy, max: 250, color: const Color(0xFF34D399), unit: '°/s'),
+                        const SizedBox(height: 14),
+                        _AxisBar(label: 'Gyro Z', value: latest.gz, max: 250, color: const Color(0xFF60A5FA), unit: '°/s'),
                       ],
                     ),
                   ),
                 ],
-                const SizedBox(height: 16),
+                const SizedBox(height: 20),
                 Text(
                   'Cadence here is a live estimate from the pod\'s own step counter, not yet the '
                   'stride-level gait algorithm (stance/swing, stride length) -- that\'s still to build.',
                   style: TextStyle(color: p.textTertiary, fontSize: 12),
                 ),
               ],
-            )
-          : Center(
-              child: Text('Pod not connected', style: TextStyle(color: p.textSecondary)),
             ),
     );
   }
-
-  // Rough samples/s from the live window's fill rate (52Hz nominal; not a
-  // precise measurement, just a sanity indicator for the demo).
-  int _sampleRate(int windowLen) => windowLen >= 52 ? 52 : windowLen;
 }
 
-class _MetricCard extends StatelessWidget {
-  final String label;
-  final String value;
-  const _MetricCard({required this.label, required this.value});
+class _LiveBadge extends StatelessWidget {
+  final bool isLive;
+  const _LiveBadge({required this.isLive});
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: p.card(radius: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: isLive ? AppColors.primary.withValues(alpha: 0.15) : p.surface2,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Text(label, style: TextStyle(color: p.textSecondary, fontSize: 12)),
-          const SizedBox(height: 6),
-          Text(value, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: AppColors.primary)),
+          Container(
+            width: 8, height: 8,
+            decoration: BoxDecoration(
+              color: isLive ? AppColors.primary : p.textTertiary,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            isLive ? 'LIVE' : 'IDLE',
+            style: TextStyle(
+              color: isLive ? AppColors.primary : p.textTertiary,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.5,
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-class _Row extends StatelessWidget {
+class _AxisBar extends StatelessWidget {
   final String label;
-  final String value;
-  const _Row(this.label, this.value);
+  final double value;
+  final double max;
+  final Color color;
+  final String unit;
+
+  const _AxisBar({
+    required this.label,
+    required this.value,
+    required this.max,
+    required this.color,
+    required this.unit,
+  });
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label, style: TextStyle(color: p.textSecondary)),
-          Text(value, style: const TextStyle(fontWeight: FontWeight.w600)),
-        ],
-      ),
+    final fraction = ((value.abs() / max).clamp(0.0, 1.0));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              children: [
+                Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+                const SizedBox(width: 8),
+                Text(label, style: TextStyle(color: p.textSecondary, fontSize: 13)),
+              ],
+            ),
+            Text('${value.toStringAsFixed(2)} $unit',
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+          ],
+        ),
+        const SizedBox(height: 6),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(999),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: fraction),
+            duration: const Duration(milliseconds: 200),
+            builder: (context, t, _) => LinearProgressIndicator(
+              value: t,
+              minHeight: 6,
+              backgroundColor: p.surface2,
+              valueColor: AlwaysStoppedAnimation(color),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -193,18 +310,20 @@ class _MagnitudeChart extends StatelessWidget {
     final p = context.palette;
     if (values.isEmpty) {
       return SizedBox(
-        height: 140,
+        height: 160,
         child: Center(child: Text('No data yet', style: TextStyle(color: p.textTertiary))),
       );
     }
     final spots = [for (var i = 0; i < values.length; i++) FlSpot(i.toDouble(), values[i])];
+    final maxY = (values.reduce(math.max) * 1.2).clamp(1.0, double.infinity);
     return SizedBox(
-      height: 140,
+      height: 160,
       child: LineChart(
         LineChartData(
           minX: 0,
           maxX: (values.length - 1).toDouble().clamp(1, double.infinity),
           minY: 0,
+          maxY: maxY,
           titlesData: const FlTitlesData(show: false),
           gridData: const FlGridData(show: false),
           borderData: FlBorderData(show: false),
@@ -213,10 +332,18 @@ class _MagnitudeChart extends StatelessWidget {
             LineChartBarData(
               spots: spots,
               isCurved: true,
-              color: AppColors.primary,
-              barWidth: 2,
+              curveSmoothness: 0.25,
+              gradient: const LinearGradient(colors: [Color(0xFF14B8A6), Color(0xFF2DD4BF)]),
+              barWidth: 3,
               dotData: const FlDotData(show: false),
-              belowBarData: BarAreaData(show: true, color: AppColors.primary.withValues(alpha: 0.12)),
+              belowBarData: BarAreaData(
+                show: true,
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [AppColors.primary.withValues(alpha: 0.28), AppColors.primary.withValues(alpha: 0.0)],
+                ),
+              ),
             ),
           ],
         ),
