@@ -8,6 +8,7 @@ import '../state/shoe_pod_provider.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_palette.dart';
 import '../widgets/activity_rings.dart';
+import '../widgets/freeze_monitor_card.dart';
 import '../widgets/metric_card.dart';
 
 /// Live motion view for the Shoe Pod (spec: "Live motion (developer)" --
@@ -120,6 +121,13 @@ class _PodLiveScreenState extends State<PodLiveScreen> {
                   ),
                 ),
                 const SizedBox(height: 24),
+                FreezeMonitorCard(
+                  isFreezing: pod.isFreezing,
+                  freezeHistory: pod.freezeIndexHistory,
+                  activeMessage: 'Possible freezing-of-gait signal detected (accelerometer)',
+                  monitoringMessage: 'AI monitoring active -- analyzing the pod\'s motion signal for freezing-of-gait',
+                ),
+                const SizedBox(height: 20),
                 GridView.count(
                   crossAxisCount: 2,
                   shrinkWrap: true,
@@ -198,7 +206,10 @@ class _PodLiveScreenState extends State<PodLiveScreen> {
                 const SizedBox(height: 20),
                 Text(
                   'Cadence here is a live estimate from the pod\'s own step counter, not yet the '
-                  'stride-level gait algorithm (stance/swing, stride length) -- that\'s still to build.',
+                  'stride-level gait algorithm (stance/swing, stride length) -- that\'s still to build. '
+                  'Freezing-of-gait detection runs on the pod\'s accelerometer signal using the same method '
+                  'as the insole\'s, but its thresholds are uncalibrated for this hardware -- treat any flag '
+                  'as an estimate, not a diagnosis.',
                   style: TextStyle(color: p.textTertiary, fontSize: 12),
                 ),
               ],

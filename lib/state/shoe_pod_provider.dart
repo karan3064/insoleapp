@@ -1,12 +1,26 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import '../devices/shoe_pod/pod_protocol.dart';
 import '../devices/shoe_pod/shoe_pod_driver.dart';
+import '../models/fog_event.dart';
 import '../services/dev_mode_service.dart';
+import '../services/freeze_index_detector.dart';
 import '../services/pod_record_store.dart';
+
+/// Freeze-index noise floor for the pod's accelerometer-magnitude signal
+/// (spec: fog_detection capability, marked "acceleration" for the pod vs.
+/// "pressure" for the insole -- same FreezeIndexDetector algorithm, a
+/// different raw signal). Units are g^2 (squared acceleration amplitude,
+/// via the same Parseval conversion FreezeIndexDetector uses for the
+/// insole's pressure units). This is an uncalibrated starting point, not a
+/// measured threshold -- like the insole's own noiseFloor/thresholds, it
+/// needs tuning against real recorded walking/freezing data from this
+/// hardware before being relied on for anything clinical.
+const _podFogNoiseFloor = 0.01;
 
 /// Owns the Shoe Pod connection at the app level (mirrors BleProvider for
 /// the insole), so it survives navigating between screens instead of living
@@ -37,6 +51,15 @@ class ShoePodProvider extends ChangeNotifier {
   final List<PodImuSample> liveMotion = [];
   bool liveMotionOn = false;
 
+  /// Accelerometer-based Freezing-of-Gait detector (see [_podFogNoiseFloor]
+  /// above), fed from the live IMU stream while connected -- same algorithm
+  /// as the insole's, different raw signal.
+  final fogDetector = FreezeIndexDetector(noiseFloor: _podFogNoiseFloor);
+  final List<FogEvent> fogEvents = [];
+  final List<double> freezeIndexHistory = [];
+  static const _freezeHistorySize = 40;
+  bool get isFreezing => fogDetector.isFreezing;
+
   StreamSubscription<PodStatus>? _statusSub;
   StreamSubscription<int>? _batterySub;
   StreamSubscription<PodImuSample>? _imuSub;
@@ -47,6 +70,18 @@ class ShoePodProvider extends ChangeNotifier {
       allowDevelopmentPods = v;
       notifyListeners();
     });
+    fogDetector.onEvent = (e) {
+      fogEvents.add(e);
+      notifyListeners();
+    };
+    fogDetector.onFreezingChanged = (_) => notifyListeners();
+    fogDetector.onSample = (freezeIndex, moving) {
+      freezeIndexHistory.add(freezeIndex);
+      if (freezeIndexHistory.length > _freezeHistorySize) {
+        freezeIndexHistory.removeRange(0, freezeIndexHistory.length - _freezeHistorySize);
+      }
+      notifyListeners();
+    };
   }
 
   Future<void> setAllowDevelopmentPods(bool value) async {
@@ -142,6 +177,8 @@ class ShoePodProvider extends ChangeNotifier {
       if (liveMotion.length > _liveMotionWindow) {
         liveMotion.removeRange(0, liveMotion.length - _liveMotionWindow);
       }
+      final magnitude = math.sqrt(s.ax * s.ax + s.ay * s.ay + s.az * s.az);
+      fogDetector.push(s.podMs, magnitude);
       notifyListeners();
     });
     _connSub?.cancel();
@@ -151,6 +188,8 @@ class ShoePodProvider extends ChangeNotifier {
         status = null;
         batteryPercent = null;
         liveMotion.clear();
+        fogDetector.reset();
+        freezeIndexHistory.clear();
         notifyListeners();
       }
     });
@@ -191,6 +230,8 @@ class ShoePodProvider extends ChangeNotifier {
     batteryPercent = null;
     liveMotion.clear();
     liveMotionOn = false;
+    fogDetector.reset();
+    freezeIndexHistory.clear();
     notifyListeners();
   }
 
