@@ -5,6 +5,7 @@ import '../models/insole_device.dart';
 import '../state/ble_provider.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_palette.dart';
+import 'add_shoe_pod_screen.dart';
 import 'gather_screen.dart';
 
 /// Mirrors `pages/bluetooth/bluetooth.vue`: scans for `B2U*` insole
@@ -69,7 +70,18 @@ class _BluetoothScreenState extends State<BluetoothScreen> {
     final p = context.palette;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Devices')),
+      appBar: AppBar(
+        title: const Text('Devices'),
+        actions: [
+          TextButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const AddShoePodScreen()),
+            ),
+            icon: const Icon(Icons.directions_walk, size: 18),
+            label: const Text('Shoe Pod'),
+          ),
+        ],
+      ),
       body: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
