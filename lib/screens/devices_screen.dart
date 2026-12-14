@@ -8,6 +8,7 @@ import '../state/shoe_pod_provider.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_palette.dart';
 import 'gather_screen.dart';
+import 'pod_home_screen.dart';
 
 /// One "Add a device" flow for every NurvoSync device, like Galaxy
 /// Wearable's single scan for a watch, ring or band (spec section 2/9):
@@ -23,6 +24,8 @@ class DevicesScreen extends StatefulWidget {
 
 class _DevicesScreenState extends State<DevicesScreen> {
   bool _navigatedToInsoleSession = false;
+  bool _navigatedToPodHome = false;
+  String? _connectingPodId;
   late final BleProvider _ble;
 
   @override
@@ -69,12 +72,24 @@ class _DevicesScreenState extends State<DevicesScreen> {
   }
 
   Future<void> _connectPod(BluetoothDevice device) async {
+    setState(() => _connectingPodId = device.remoteId.str);
     final pod = context.read<ShoePodProvider>();
     final ok = await pod.connect(device);
-    if (!mounted || ok) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(pod.lastError ?? 'Failed to connect')),
-    );
+    if (!mounted) return;
+    setState(() => _connectingPodId = null);
+
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(pod.lastError ?? 'Failed to connect')),
+      );
+      return;
+    }
+    if (!_navigatedToPodHome) {
+      _navigatedToPodHome = true;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const PodHomeScreen()),
+      );
+    }
   }
 
   @override
@@ -170,7 +185,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
           icon: Icons.directions_walk,
           name: name,
           statusLabel: 'Shoe Pod',
-          connecting: false,
+          connecting: _connectingPodId == r.device.remoteId.str,
           connected: false,
           onConnect: () => _connectPod(r.device),
           onDisconnect: null,

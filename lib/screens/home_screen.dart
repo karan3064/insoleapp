@@ -22,7 +22,7 @@ import '../widgets/metric_card.dart';
 import 'detail_screen.dart';
 import 'devices_screen.dart';
 import 'gather_screen.dart';
-import 'pod_live_screen.dart';
+import 'pod_home_screen.dart';
 
 /// Mirrors `pages/index/index.vue`: today's activity rings, quick stats,
 /// quick actions, and a recent-data preview.
@@ -183,7 +183,7 @@ class HomeScreen extends StatelessWidget {
               icon: Icons.bluetooth,
               label: context.watch<BleProvider>().connectedDevices.length >= 2
                   ? 'Resume live test'
-                  : 'Connect insoles',
+                  : 'Connect devices',
               gradient: AppColors.gradActivity,
               onTap: () {
                 // Already connected -- skip straight back to the live test
@@ -579,7 +579,7 @@ class _PodCard extends StatelessWidget {
     return InkWell(
       borderRadius: BorderRadius.circular(20),
       onTap: () => Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const PodLiveScreen()),
+        MaterialPageRoute(builder: (_) => const PodHomeScreen()),
       ),
       child: Container(
         padding: const EdgeInsets.all(16),
@@ -603,8 +603,8 @@ class _PodCard extends StatelessWidget {
                   ),
                   Text(
                     pod.batteryPercent != null
-                        ? 'Battery ${pod.batteryPercent}% · tap for live motion'
-                        : 'Tap for live motion',
+                        ? 'Battery ${pod.batteryPercent}% · tap to open'
+                        : 'Tap to open',
                     style: TextStyle(color: p.textSecondary, fontSize: 12),
                   ),
                 ],
