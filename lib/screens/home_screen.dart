@@ -13,14 +13,16 @@ import '../services/session_file_store.dart';
 import '../state/auth_provider.dart';
 import '../state/ble_provider.dart';
 import '../state/insole_provider.dart';
+import '../state/shoe_pod_provider.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_palette.dart';
 import '../widgets/activity_rings.dart';
 import '../widgets/foot_line_chart.dart';
 import '../widgets/metric_card.dart';
-import 'bluetooth_screen.dart';
 import 'detail_screen.dart';
+import 'devices_screen.dart';
 import 'gather_screen.dart';
+import 'pod_live_screen.dart';
 
 /// Mirrors `pages/index/index.vue`: today's activity rings, quick stats,
 /// quick actions, and a recent-data preview.
@@ -191,11 +193,13 @@ class HomeScreen extends StatelessWidget {
                 final alreadyConnected = context.read<BleProvider>().connectedDevices.length >= 2;
                 Navigator.of(context).push(
                   MaterialPageRoute(
-                    builder: (_) => alreadyConnected ? const GatherScreen() : const BluetoothScreen(),
+                    builder: (_) => alreadyConnected ? const GatherScreen() : const DevicesScreen(),
                   ),
                 );
               },
             ),
+            const SizedBox(height: 12),
+            _PodCard(),
             const SizedBox(height: 28),
             const Text('Data overview', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
             const SizedBox(height: 12),
@@ -556,6 +560,59 @@ class _MoodCheckInCardState extends State<_MoodCheckInCard> {
             Text(correlation.summary, style: TextStyle(color: p.textSecondary, fontSize: 12)),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Shoe Pod capability card (spec section 9's Home row: "Steps today ring,
+/// steps per hour, battery chip, last synced"). Hidden entirely when no pod
+/// is paired -- an insole-only user should never see an empty pod card.
+class _PodCard extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final pod = context.watch<ShoePodProvider>();
+    if (!pod.isConnected) return const SizedBox.shrink();
+
+    final p = context.palette;
+    final s = pod.status;
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const PodLiveScreen()),
+      ),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: p.card(),
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: const BoxDecoration(gradient: AppColors.gradActivity, shape: BoxShape.circle),
+              child: const Icon(Icons.directions_walk, color: Colors.white),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    s != null ? '${s.stepsSincePowerOn} steps since power-on' : 'Shoe Pod connected',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  Text(
+                    pod.batteryPercent != null
+                        ? 'Battery ${pod.batteryPercent}% · tap for live motion'
+                        : 'Tap for live motion',
+                    style: TextStyle(color: p.textSecondary, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right, color: p.textSecondary),
+          ],
+        ),
       ),
     );
   }
