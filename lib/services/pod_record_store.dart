@@ -52,4 +52,32 @@ class PodRecordStore {
 
   // De-duplicate on (serial, time, steps) per ShoePodDriver's contract.
   String _dedupeKey(Map<String, dynamic> e) => '${e['serial']}|${e['time']}|${e['steps']}';
+
+  /// Synced step records summed per local calendar day, for the last [days]
+  /// days including today (oldest first, zero-filled for days with no
+  /// synced data). Only records with the real-Unix-time flag set (bit0 of
+  /// [PodStepRecord.flags], not pod-uptime-only) are counted, since an
+  /// uptime-only record's day can't be known.
+  Future<List<MapEntry<DateTime, int>>> dailyTotals({int days = 7}) async {
+    final records = await loadAll();
+    final today = DateTime.now();
+    final startOfToday = DateTime(today.year, today.month, today.day);
+
+    final totals = <DateTime, int>{
+      for (var i = days - 1; i >= 0; i--) startOfToday.subtract(Duration(days: i)): 0,
+    };
+
+    for (final r in records) {
+      final flags = r['flags'] as int? ?? 0;
+      if (flags & 0x01 == 0) continue; // not a real Unix timestamp
+      final time = (r['time'] as num).toInt();
+      final day = DateTime.fromMillisecondsSinceEpoch(time * 1000, isUtc: true).toLocal();
+      final dayKey = DateTime(day.year, day.month, day.day);
+      if (totals.containsKey(dayKey)) {
+        totals[dayKey] = totals[dayKey]! + (r['steps'] as num? ?? 0).toInt();
+      }
+    }
+
+    return totals.entries.toList();
+  }
 }
