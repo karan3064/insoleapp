@@ -94,7 +94,7 @@ class PodHomeScreen extends StatelessWidget {
                   title: 'Fall detection & SOS',
                   description: pod.fallEvents.isNotEmpty
                       ? 'Possible fall detected -- family contacts notified.'
-                      : 'Watches for a fall, alerts family contacts automatically.',
+                      : 'Watches for a fall while Live Motion is open; always-on detection is coming in firmware v1.3.',
                   gradient: AppColors.gradBody,
                 ),
                 _CapabilityCard(
@@ -144,9 +144,10 @@ class PodHomeScreen extends StatelessWidget {
 
   static String _gaitStatusText(ShoePodProvider pod) {
     if (!pod.isConnected) return 'Not connected.';
-    return pod.isFreezing
-        ? 'Irregular walking pattern detected just now.'
-        : 'Walking pattern normal -- monitored in real time.';
+    if (pod.isFreezing) return 'Irregular walking pattern detected just now.';
+    return pod.liveMotionOn
+        ? 'Walking pattern normal -- monitored in real time.'
+        : 'Monitored while Live Motion is open.';
   }
 }
 

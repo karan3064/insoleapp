@@ -9,6 +9,7 @@ class PodUuids {
   static const control = '6e400004-7a3b-4c1d-9e2f-4e5552564f00'; // write
   static const history = '6e400005-7a3b-4c1d-9e2f-4e5552564f00'; // notify
   static const auth = '6e400006-7a3b-4c1d-9e2f-4e5552564f00'; // read 18 B / write 16 B
+  static const event = '6e400007-7a3b-4c1d-9e2f-4e5552564f00'; // notify, 6 B (firmware v1.3+)
   static const batteryService = '180f';
   static const batteryLevel = '2a19';
 
@@ -145,6 +146,40 @@ class PodAuthInfo {
   }
 }
 
+enum PodEventType { toeUp, heelUp, fall }
+
+/// Event characteristic notification (6 bytes, firmware v1.3+): toe-up,
+/// heel-up or fall, detected and timed entirely on the pod (interrupt-
+/// driven, not polled) -- see the gesture/fall firmware design doc. The
+/// pod decides *that* something happened; the app decides what it means
+/// (which action, if any) -- no action/mapping data travels over BLE.
+class PodEvent {
+  PodEvent(this.type, this.flags, this.podMs);
+  final PodEventType type;
+  final int flags;
+  final int podMs; // same clock as PodImuSample.podMs
+
+  bool get isDevelopmentPod => flags & 0x01 != 0;
+  bool get notYetCalibrated => flags & 0x02 != 0;
+
+  /// True if this event happened while the phone was out of range and the
+  /// pod queued it for delivery on reconnect -- matters most for a fall:
+  /// the app should still run the SOS flow even though it's arriving late.
+  bool get wasStoredWhileDisconnected => flags & 0x04 != 0;
+
+  static PodEvent parse(List<int> b) {
+    if (b.length < 6) throw PodException('Event packet too short (${b.length} B)');
+    final d = _view(b);
+    final type = switch (b[0]) {
+      0x01 => PodEventType.toeUp,
+      0x02 => PodEventType.heelUp,
+      0x03 => PodEventType.fall,
+      _ => throw PodException('Unknown event type 0x${b[0].toRadixString(16)}'),
+    };
+    return PodEvent(type, b[1], d.getUint32(2, Endian.little));
+  }
+}
+
 /// Control commands. Always write with response.
 class PodCommands {
   static List<int> setClock(DateTime now) {
@@ -164,4 +199,18 @@ class PodCommands {
 
   /// Opens the pairing window for 2 minutes, to add a second phone.
   static const openPairing = [0x05];
+
+  // --- Firmware v1.3+ (gesture controls, on-pod fall detection) ---
+
+  /// Saves the current tilt as "flat" -- manual fallback; the pod also
+  /// calibrates this automatically after 3s of stillness post-walk.
+  static const calibrateFlat = [0x06];
+
+  static List<int> setShoeSide({required bool isRightShoe}) => [0x07, isRightShoe ? 1 : 0];
+
+  /// Both off by default until the user opts in, per the firmware's own
+  /// false-trigger safety posture (Parkinson's/dystonia foot postures can
+  /// otherwise look like a deliberate gesture).
+  static List<int> setFeaturesEnabled({required bool gestures, required bool fallDetection}) =>
+      [0x08, (gestures ? 0x01 : 0) | (fallDetection ? 0x02 : 0)];
 }

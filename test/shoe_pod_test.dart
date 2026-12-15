@@ -79,4 +79,38 @@ void main() {
         [0x01, 0xB0, 0xF2, 0x2F, 0x69]);
     expect(PodCommands.clearHistory(300), [0x03, 0x2C, 0x01]);
   });
+
+  group('v1.3 gesture/fall events', () {
+    test('event packets parse each type', () {
+      final toeUp = PodEvent.parse([0x01, 0x00, 0x88, 0x13, 0x00, 0x00]);
+      expect(toeUp.type, PodEventType.toeUp);
+      expect(toeUp.podMs, 5000);
+      expect(toeUp.isDevelopmentPod, isFalse);
+      expect(toeUp.notYetCalibrated, isFalse);
+      expect(toeUp.wasStoredWhileDisconnected, isFalse);
+
+      final heelUp = PodEvent.parse([0x02, 0x06, 0, 0, 0, 0]);
+      expect(heelUp.type, PodEventType.heelUp);
+      expect(heelUp.notYetCalibrated, isTrue);
+      expect(heelUp.wasStoredWhileDisconnected, isTrue);
+
+      final fall = PodEvent.parse([0x03, 0x05, 0, 0, 0, 0]);
+      expect(fall.type, PodEventType.fall);
+      expect(fall.isDevelopmentPod, isTrue);
+      expect(fall.wasStoredWhileDisconnected, isTrue);
+    });
+
+    test('an unknown event type throws', () {
+      expect(() => PodEvent.parse([0x09, 0, 0, 0, 0, 0]), throwsA(isA<PodException>()));
+    });
+
+    test('v1.3 commands encode', () {
+      expect(PodCommands.calibrateFlat, [0x06]);
+      expect(PodCommands.setShoeSide(isRightShoe: true), [0x07, 1]);
+      expect(PodCommands.setShoeSide(isRightShoe: false), [0x07, 0]);
+      expect(PodCommands.setFeaturesEnabled(gestures: true, fallDetection: false), [0x08, 0x01]);
+      expect(PodCommands.setFeaturesEnabled(gestures: false, fallDetection: true), [0x08, 0x02]);
+      expect(PodCommands.setFeaturesEnabled(gestures: true, fallDetection: true), [0x08, 0x03]);
+    });
+  });
 }

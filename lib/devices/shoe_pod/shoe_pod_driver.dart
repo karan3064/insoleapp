@@ -34,7 +34,7 @@ class ShoePodDriver {
   final bool allowDevelopmentPods; // true only in the app's Developer mode
   final Duration syncEvery;
 
-  BluetoothCharacteristic? _imu, _status, _control, _history, _auth, _battery;
+  BluetoothCharacteristic? _imu, _status, _control, _history, _auth, _battery, _event;
   String? _serialHex;
   bool _historyNotifyOn = false;
   bool _syncing = false;
@@ -44,6 +44,7 @@ class ShoePodDriver {
   final _statusCtrl = StreamController<PodStatus>.broadcast();
   final _batteryCtrl = StreamController<int>.broadcast();
   final _imuCtrl = StreamController<PodImuSample>.broadcast();
+  final _eventCtrl = StreamController<PodEvent>.broadcast();
 
   /// "3F2A91C07B44E810" once connected and authorised.
   String? get serialHex => _serialHex;
@@ -51,6 +52,10 @@ class ShoePodDriver {
   Stream<PodStatus> get status => _statusCtrl.stream;
   Stream<int> get batteryPercent => _batteryCtrl.stream;
   Stream<PodImuSample> get imuSamples => _imuCtrl.stream;
+
+  /// Gesture/fall events (firmware v1.3+). Pods on older firmware never have this
+  /// characteristic, so [events] simply stays silent for them.
+  Stream<PodEvent> get events => _eventCtrl.stream;
 
   // ---------------------------------------------------------------- scanning (Add-a-device flow)
 
@@ -94,6 +99,7 @@ class ShoePodDriver {
     _history = find(PodUuids.service, PodUuids.history);
     _auth = find(PodUuids.service, PodUuids.auth);
     _battery = find(PodUuids.batteryService, PodUuids.batteryLevel);
+    _event = find(PodUuids.service, PodUuids.event); // firmware v1.3+ only; absent on older pods
     if (_auth == null || _control == null || _status == null || _history == null || _imu == null) {
       await device.disconnect();
       throw PodException('This pod needs a firmware update (v1 or newer).');
@@ -110,6 +116,16 @@ class ShoePodDriver {
     device.cancelWhenDisconnected(statusSub);
     await _status!.read(); // also arrives through onValueReceived
     await _status!.setNotifyValue(true);
+
+    if (_event != null) {
+      final eventSub = _event!.onValueReceived.listen((v) {
+        try {
+          _eventCtrl.add(PodEvent.parse(v));
+        } on PodException catch (_) {}
+      });
+      device.cancelWhenDisconnected(eventSub);
+      await _event!.setNotifyValue(true);
+    }
 
     var saved = 0;
     try {
@@ -265,10 +281,31 @@ class ShoePodDriver {
     }
   }
 
+  // ------------------------------------------------------- gestures & fall detection (firmware v1.3+)
+
+  /// Tells the pod which foot it's on (only flips the tilt sign used for gesture detection).
+  /// No-op on firmware before v1.3 (the pod just ignores the unknown opcode).
+  Future<void> setShoeSide({required bool isRightShoe}) =>
+      _control!.write(PodCommands.setShoeSide(isRightShoe: isRightShoe), withoutResponse: false);
+
+  /// Forces a manual "flat" calibration now, instead of waiting for the pod's automatic
+  /// post-walk stillness check.
+  Future<void> calibrateFlat() =>
+      _control!.write(PodCommands.calibrateFlat, withoutResponse: false);
+
+  /// Turns gesture controls and/or on-pod fall detection on or off. Both are off by default
+  /// on the pod, since unusual foot postures (Parkinson's, dystonia, MS) can look like gestures.
+  Future<void> setFeaturesEnabled({required bool gestures, required bool fallDetection}) =>
+      _control!.write(
+        PodCommands.setFeaturesEnabled(gestures: gestures, fallDetection: fallDetection),
+        withoutResponse: false,
+      );
+
   Future<void> dispose() async {
     _syncTimer?.cancel();
     await _statusCtrl.close();
     await _batteryCtrl.close();
     await _imuCtrl.close();
+    await _eventCtrl.close();
   }
 }
