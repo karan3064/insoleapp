@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../models/fall_event.dart';
 import '../models/family_contact.dart';
 import '../models/fog_event.dart';
 import '../models/safe_zone.dart';
@@ -101,6 +102,20 @@ class GeofenceService {
       'startMs': event.startMs,
       'durationMs': event.durationMs,
       'peakFreezeIndex': event.peakFreezeIndex,
+      'timestamp': FieldValue.serverTimestamp(),
+    });
+  }
+
+  /// Records a possible fall detected on the Shoe Pod's accelerometer (see
+  /// `FallDetector`). Same posture as [recordBreach]/[recordFogEvent]: a
+  /// Cloud Function (`onFallAlertCreated`) picks this up and notifies
+  /// family contacts by push + email -- this is the one alert type here
+  /// that's meant to be acted on urgently, so the function's message says
+  /// so plainly.
+  Future<void> recordFallEvent(String uid, FallEvent event) async {
+    await _db.collection('users').doc(uid).collection('fallAlerts').add({
+      'startMs': event.startMs,
+      'impactPeakG': event.impactPeakG,
       'timestamp': FieldValue.serverTimestamp(),
     });
   }

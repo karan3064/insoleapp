@@ -8,6 +8,7 @@ import '../models/safe_zone.dart';
 import '../services/geofence_service.dart';
 import '../state/auth_provider.dart';
 import '../state/ble_provider.dart';
+import '../state/shoe_pod_provider.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_palette.dart';
 import '../widgets/page_header.dart';
@@ -59,6 +60,7 @@ class _SafetyScreenState extends State<SafetyScreen> {
     final uid = _uid;
     if (!mounted || uid == null) return;
     context.read<BleProvider>().configureSafety(uid: uid, zone: _zone);
+    context.read<ShoePodProvider>().configureSafety(uid: uid, updateZone: true, zone: _zone);
   }
 
   Future<void> _setZoneToCurrentLocation() async {

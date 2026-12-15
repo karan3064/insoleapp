@@ -89,6 +89,22 @@ class PodHomeScreen extends StatelessWidget {
                       : 'Weeks of life between charges.',
                   gradient: AppColors.gradActivity,
                 ),
+                _CapabilityCard(
+                  icon: Icons.sos_rounded,
+                  title: 'Fall detection & SOS',
+                  description: pod.fallEvents.isNotEmpty
+                      ? 'Possible fall detected -- family contacts notified.'
+                      : 'Watches for a fall, alerts family contacts automatically.',
+                  gradient: AppColors.gradBody,
+                ),
+                _CapabilityCard(
+                  icon: Icons.map_outlined,
+                  title: 'Route tracking',
+                  description: pod.path.length >= 2
+                      ? '${pod.totalDistanceKm.toStringAsFixed(2)} km mapped this walk.'
+                      : 'Maps your walk using the phone\'s GPS.',
+                  gradient: AppColors.gradMechanics,
+                ),
               ],
             ),
             const SizedBox(height: 28),

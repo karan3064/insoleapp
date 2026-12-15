@@ -6,6 +6,7 @@ import '../services/geofence_service.dart';
 import '../state/auth_provider.dart';
 import '../state/ble_provider.dart';
 import '../state/insole_provider.dart';
+import '../state/shoe_pod_provider.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_palette.dart';
 import '../widgets/nurvosync_mark.dart';
@@ -30,10 +31,11 @@ class _SplashScreenState extends State<SplashScreen> {
     final auth = context.read<AuthProvider>();
     final insole = context.read<InsoleProvider>();
     final ble = context.read<BleProvider>();
+    final pod = context.read<ShoePodProvider>();
 
     auth.onLoggedIn = (uid) {
       insole.hydrateFromCloud(uid);
-      _loadSafety(ble, uid);
+      _loadSafety(ble, pod, uid);
       _configureCueing(ble, insole);
     };
 
@@ -52,7 +54,7 @@ class _SplashScreenState extends State<SplashScreen> {
     if (isLoggedIn) {
       await auth.hydrateProfile();
       await insole.hydrateFromCloud(auth.uid);
-      await _loadSafety(ble, auth.uid);
+      await _loadSafety(ble, pod, auth.uid);
     }
     _configureCueing(ble, insole);
 
@@ -72,17 +74,20 @@ class _SplashScreenState extends State<SplashScreen> {
     ble.configureCueing(patientCadenceSpm: avg);
   }
 
-  /// Loads the signed-in patient's configured safe zone into `BleProvider`
-  /// so geofence breaches can be detected during capture -- see
-  /// `GeofenceTracker`. A missing/failed load just means no zone is
-  /// configured yet, not an error worth surfacing here.
-  Future<void> _loadSafety(BleProvider ble, String? uid) async {
+  /// Loads the signed-in patient's configured safe zone into both device
+  /// providers so geofence breaches can be detected during capture,
+  /// whichever device is worn -- see `GeofenceTracker`. A missing/failed
+  /// load just means no zone is configured yet, not an error worth
+  /// surfacing here.
+  Future<void> _loadSafety(BleProvider ble, ShoePodProvider pod, String? uid) async {
     if (uid == null) return;
     try {
       final zone = await GeofenceService().getSafeZone(uid);
       ble.configureSafety(uid: uid, zone: zone);
+      pod.configureSafety(uid: uid, updateZone: true, zone: zone);
     } catch (e) {
       debugPrint('loadSafety failed: $e');
+      pod.configureSafety(uid: uid);
     }
   }
 

@@ -85,6 +85,40 @@ exports.onFogAlertCreated = onDocumentCreated(
 );
 
 /**
+ * Fires when the app records a possible fall (see
+ * `GeofenceService.recordFallEvent`, written by `FallDetector` on the
+ * client, which watches the Shoe Pod's accelerometer for a free-fall dip
+ * followed by an impact spike). Same delivery path as the other alerts,
+ * but worded more urgently -- unlike a freezing episode or a geofence
+ * breach, a possible fall is the one alert type here where every minute
+ * of delay matters.
+ *
+ * This is a heuristic signal-processing detection (see `FallDetector`'s
+ * own doc comment for its real false-positive/false-negative limits),
+ * not a diagnosis -- the alert text says so, but still asks the recipient
+ * to check on the patient now, not "when convenient".
+ */
+exports.onFallAlertCreated = onDocumentCreated(
+    "users/{uid}/fallAlerts/{alertId}",
+    async (event) => {
+      const snapshot = event.data;
+      if (!snapshot) return;
+
+      const uid = event.params.uid;
+      const patientName = await patientDisplayName(uid);
+
+      const subject = `URGENT: ${patientName} may have fallen`;
+      const body =
+        `NurvoSync detected a possible fall for ${patientName}, based on ` +
+        "their Shoe Pod's motion sensor.\n\n" +
+        "This is an automated signal-processing alert, not a diagnosis -- " +
+        "it can be wrong. Please check on them now.";
+
+      await notifyFamilyContacts(uid, subject, body);
+    },
+);
+
+/**
  * Turns one session's already-computed gait metrics into a short,
  * plain-language narrative via the Gemini API -- never given raw sensor
  * frames, only the small set of numbers `RecordSummary`/`ClinicalGaitReport`

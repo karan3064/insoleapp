@@ -9,6 +9,7 @@ import '../theme/app_colors.dart';
 import '../theme/app_palette.dart';
 import '../widgets/activity_rings.dart';
 import '../widgets/freeze_monitor_card.dart';
+import '../widgets/gps_path_map.dart';
 import '../widgets/metric_card.dart';
 
 /// Live motion view for the Shoe Pod (spec: "Live motion (developer)" --
@@ -121,12 +122,32 @@ class _PodLiveScreenState extends State<PodLiveScreen> {
                   ),
                 ),
                 const SizedBox(height: 24),
+                if (pod.fallEvents.isNotEmpty) ...[
+                  _FallAlertBanner(peakG: pod.fallEvents.last.impactPeakG),
+                  const SizedBox(height: 16),
+                ],
                 FreezeMonitorCard(
                   isFreezing: pod.isFreezing,
                   freezeHistory: pod.freezeIndexHistory,
                   activeMessage: 'Possible freezing-of-gait signal detected (accelerometer)',
                   monitoringMessage: 'AI monitoring active -- analyzing the pod\'s motion signal for freezing-of-gait',
                 ),
+                if (pod.path.length >= 2) ...[
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      Icon(Icons.map_outlined, size: 18, color: p.textSecondary),
+                      const SizedBox(width: 6),
+                      Text('Walk route (phone GPS)',
+                          style: TextStyle(color: p.textSecondary, fontSize: 13, fontWeight: FontWeight.w600)),
+                      const Spacer(),
+                      Text('${pod.totalDistanceKm.toStringAsFixed(2)} km',
+                          style: TextStyle(color: p.textTertiary, fontSize: 12)),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  GpsPathMap(path: pod.path),
+                ],
                 const SizedBox(height: 20),
                 GridView.count(
                   crossAxisCount: 2,
@@ -214,6 +235,41 @@ class _PodLiveScreenState extends State<PodLiveScreen> {
                 ),
               ],
             ),
+    );
+  }
+}
+
+/// Shown for the most recent possible fall this session (see
+/// `FallDetector`) -- family contacts are already notified separately via
+/// `GeofenceService.recordFallEvent`; this is just the on-screen
+/// acknowledgement, worded the same "estimate, not a diagnosis" way as
+/// every other detector in this app.
+class _FallAlertBanner extends StatelessWidget {
+  final double peakG;
+  const _FallAlertBanner({required this.peakG});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.error.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.error),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.warning_amber_rounded, color: AppColors.error, size: 20),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Possible fall detected (impact ${peakG.toStringAsFixed(1)}g) -- family contacts notified. '
+              'This is an estimate, not a diagnosis.',
+              style: const TextStyle(fontWeight: FontWeight.w700, color: AppColors.error),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

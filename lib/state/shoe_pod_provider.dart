@@ -3,12 +3,19 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:geolocator/geolocator.dart';
 
 import '../devices/shoe_pod/pod_protocol.dart';
 import '../devices/shoe_pod/shoe_pod_driver.dart';
+import '../models/fall_event.dart';
 import '../models/fog_event.dart';
+import '../models/safe_zone.dart';
+import '../models/track_point.dart';
 import '../services/dev_mode_service.dart';
+import '../services/fall_detector.dart';
 import '../services/freeze_index_detector.dart';
+import '../services/geofence_service.dart';
+import '../services/geofence_tracker.dart';
 import '../services/pod_record_store.dart';
 
 /// Freeze-index noise floor for the pod's accelerometer-magnitude signal
@@ -60,6 +67,25 @@ class ShoePodProvider extends ChangeNotifier {
   static const _freezeHistorySize = 40;
   bool get isFreezing => fogDetector.isFreezing;
 
+  /// Fall detection, from the same live IMU stream -- only runs while the
+  /// pod is actively streaming motion (startLive/Live motion screen open),
+  /// same as fogDetector. True always-on fall detection (phone not even
+  /// open) would need the pod's own firmware to detect and report falls
+  /// itself, which it doesn't do yet -- this is the software-only MVP.
+  final fallDetector = FallDetector();
+  final List<FallEvent> fallEvents = [];
+  final _geofenceService = GeofenceService();
+  String? _patientUid;
+  SafeZone? _safeZone;
+  final _geofenceTracker = GeofenceTracker();
+
+  /// Phone-GPS walk tracking while live motion is on (spec section 10:
+  /// "Location from the phone" -- the pod itself has no GPS). Same
+  /// mechanism as the insole's `BleProvider.path`/`totalDistanceKm`.
+  final List<TrackPoint> path = [];
+  double totalDistanceKm = 0;
+  StreamSubscription<Position>? _positionSub;
+
   StreamSubscription<PodStatus>? _statusSub;
   StreamSubscription<int>? _batterySub;
   StreamSubscription<PodImuSample>? _imuSub;
@@ -82,6 +108,27 @@ class ShoePodProvider extends ChangeNotifier {
       }
       notifyListeners();
     };
+    fallDetector.onFallDetected = (e) {
+      fallEvents.add(e);
+      notifyListeners();
+      final uid = _patientUid;
+      if (uid == null) return;
+      unawaited(_geofenceService
+          .recordFallEvent(uid, e)
+          .catchError((Object e) => debugPrint('pod recordFallEvent failed: $e')));
+    };
+  }
+
+  /// Set from outside (SplashScreen/SafetyScreen), same as
+  /// `BleProvider.configureSafety` -- the pod doesn't reach into
+  /// auth/Firestore itself. Pass [updateZone]: true (with [zone], which
+  /// may then be null to clear it) only from call sites that actually
+  /// have the zone on hand (SafetyScreen); login/logout just update the
+  /// uid and leave whatever zone is already configured untouched.
+  void configureSafety({required String? uid, bool updateZone = false, SafeZone? zone}) {
+    _patientUid = uid;
+    if (updateZone) _safeZone = zone;
+    _geofenceTracker.reset();
   }
 
   Future<void> setAllowDevelopmentPods(bool value) async {
@@ -179,6 +226,7 @@ class ShoePodProvider extends ChangeNotifier {
       }
       final magnitude = math.sqrt(s.ax * s.ax + s.ay * s.ay + s.az * s.az);
       fogDetector.push(s.podMs, magnitude);
+      fallDetector.push(s.podMs, magnitude);
       notifyListeners();
     });
     _connSub?.cancel();
@@ -190,9 +238,52 @@ class ShoePodProvider extends ChangeNotifier {
         liveMotion.clear();
         fogDetector.reset();
         freezeIndexHistory.clear();
+        fallDetector.reset();
+        _positionSub?.cancel();
         notifyListeners();
       }
     });
+  }
+
+  Future<void> _startLocationTracking() async {
+    final permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) {
+      final requested = await Geolocator.requestPermission();
+      if (requested == LocationPermission.denied || requested == LocationPermission.deniedForever) {
+        return;
+      }
+    }
+    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    if (!serviceEnabled) return;
+
+    await _positionSub?.cancel();
+    _positionSub = Geolocator.getPositionStream(
+      locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 3),
+    ).listen((position) {
+      final point = TrackPoint(latitude: position.latitude, longitude: position.longitude);
+      if (path.isNotEmpty) {
+        final last = path.last;
+        totalDistanceKm +=
+            Geolocator.distanceBetween(last.latitude, last.longitude, point.latitude, point.longitude) / 1000;
+      }
+      path.add(point);
+      _checkGeofence(point);
+      notifyListeners();
+    });
+  }
+
+  /// Same alert pipe as the insole's safe-zone breach (section 9/10: safety
+  /// geofencing "works with whichever device is worn").
+  void _checkGeofence(TrackPoint point) {
+    final zone = _safeZone;
+    final uid = _patientUid;
+    if (zone == null || uid == null) return;
+    if (!_geofenceTracker.checkBreach(zone, point.latitude, point.longitude)) return;
+
+    final distanceMeters = Geolocator.distanceBetween(zone.latitude, zone.longitude, point.latitude, point.longitude);
+    unawaited(_geofenceService
+        .recordBreach(uid, latitude: point.latitude, longitude: point.longitude, distanceMeters: distanceMeters)
+        .catchError((Object e) => debugPrint('pod geofence recordBreach failed: $e')));
   }
 
   Future<int> syncNow() async {
@@ -206,12 +297,16 @@ class ShoePodProvider extends ChangeNotifier {
 
   Future<void> startLive() async {
     liveMotionOn = true;
+    path.clear();
+    totalDistanceKm = 0;
     notifyListeners();
     await _driver?.startLive();
+    unawaited(_startLocationTracking());
   }
 
   Future<void> stopLive() async {
     liveMotionOn = false;
+    await _positionSub?.cancel();
     notifyListeners();
     await _driver?.stopLive();
   }
@@ -223,6 +318,7 @@ class ShoePodProvider extends ChangeNotifier {
     _batterySub?.cancel();
     _imuSub?.cancel();
     _connSub?.cancel();
+    _positionSub?.cancel();
     _driver = null;
     _lastDevice = null;
     isConnected = false;
@@ -232,6 +328,7 @@ class ShoePodProvider extends ChangeNotifier {
     liveMotionOn = false;
     fogDetector.reset();
     freezeIndexHistory.clear();
+    fallDetector.reset();
     notifyListeners();
   }
 
@@ -242,6 +339,7 @@ class ShoePodProvider extends ChangeNotifier {
     _batterySub?.cancel();
     _imuSub?.cancel();
     _connSub?.cancel();
+    _positionSub?.cancel();
     _driver?.dispose();
     super.dispose();
   }

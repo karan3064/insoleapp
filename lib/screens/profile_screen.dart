@@ -5,6 +5,7 @@ import '../services/health_calc.dart';
 import '../services/recovery_analysis.dart';
 import '../state/auth_provider.dart';
 import '../state/ble_provider.dart';
+import '../state/shoe_pod_provider.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_palette.dart';
 import '../widgets/page_header.dart';
@@ -288,6 +289,7 @@ class ProfileScreen extends StatelessWidget {
                   // BleProvider so it can't leak onto whoever logs in next
                   // on this device.
                   context.read<BleProvider>().configureSafety(uid: null, zone: null);
+                  context.read<ShoePodProvider>().configureSafety(uid: null, updateZone: true, zone: null);
                   await auth.logout();
                   if (context.mounted) {
                     Navigator.of(context).pushNamedAndRemoveUntil('/login', (route) => false);
