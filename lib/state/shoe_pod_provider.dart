@@ -86,9 +86,19 @@ class ShoePodProvider extends ChangeNotifier {
   double totalDistanceKm = 0;
   StreamSubscription<Position>? _positionSub;
 
+  /// Gesture/fall events reported by the pod itself (firmware v1.3+; empty on
+  /// older firmware, since the pod never sends them). Both features are off
+  /// on the pod until [setFeaturesEnabled] turns them on, matching the pod's
+  /// own off-by-default behaviour.
+  static const _podEventHistorySize = 20;
+  final List<PodEvent> podEvents = [];
+  bool gesturesEnabled = false;
+  bool fallDetectionEnabled = false;
+
   StreamSubscription<PodStatus>? _statusSub;
   StreamSubscription<int>? _batterySub;
   StreamSubscription<PodImuSample>? _imuSub;
+  StreamSubscription<PodEvent>? _eventSub;
   StreamSubscription<BluetoothConnectionState>? _connSub;
 
   ShoePodProvider() {
@@ -229,6 +239,14 @@ class ShoePodProvider extends ChangeNotifier {
       fallDetector.push(s.podMs, magnitude);
       notifyListeners();
     });
+    _eventSub?.cancel();
+    _eventSub = driver.events.listen((e) {
+      podEvents.add(e);
+      if (podEvents.length > _podEventHistorySize) {
+        podEvents.removeRange(0, podEvents.length - _podEventHistorySize);
+      }
+      notifyListeners();
+    });
     _connSub?.cancel();
     _connSub = driver.connection.listen((state) {
       if (state == BluetoothConnectionState.disconnected) {
@@ -244,6 +262,25 @@ class ShoePodProvider extends ChangeNotifier {
       }
     });
   }
+
+  // ------------------------------------------------------- gestures & fall detection (firmware v1.3+)
+
+  /// Turns gesture controls and/or on-pod fall detection on or off on the pod itself. No-op
+  /// (but harmless) against firmware before v1.3, which just ignores the unknown opcode.
+  Future<void> setFeaturesEnabled({required bool gestures, required bool fallDetection}) async {
+    await _driver?.setFeaturesEnabled(gestures: gestures, fallDetection: fallDetection);
+    gesturesEnabled = gestures;
+    fallDetectionEnabled = fallDetection;
+    notifyListeners();
+  }
+
+  /// Tells the pod which foot it's on, so it can flip the gesture-tilt sign correctly.
+  Future<void> setShoeSide({required bool isRightShoe}) =>
+      _driver!.setShoeSide(isRightShoe: isRightShoe);
+
+  /// Forces a manual "flat" calibration now, instead of waiting for the pod's automatic
+  /// post-walk stillness check.
+  Future<void> calibrateFlat() => _driver!.calibrateFlat();
 
   Future<void> _startLocationTracking() async {
     final permission = await Geolocator.checkPermission();
@@ -317,6 +354,7 @@ class ShoePodProvider extends ChangeNotifier {
     _statusSub?.cancel();
     _batterySub?.cancel();
     _imuSub?.cancel();
+    _eventSub?.cancel();
     _connSub?.cancel();
     _positionSub?.cancel();
     _driver = null;
@@ -338,6 +376,7 @@ class ShoePodProvider extends ChangeNotifier {
     _statusSub?.cancel();
     _batterySub?.cancel();
     _imuSub?.cancel();
+    _eventSub?.cancel();
     _connSub?.cancel();
     _positionSub?.cancel();
     _driver?.dispose();
